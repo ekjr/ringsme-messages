@@ -1,11 +1,12 @@
 package org.fossify.messages.ringsme
 
-import android.app.Activity
-import android.content.BroadcastReceiver
+import android.content.ContentProvider
+import android.content.ContentValues
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
+import android.database.Cursor
 import android.net.Uri
+import android.os.Bundle
 import android.provider.Telephony
 import android.telephony.TelephonyManager
 import org.fossify.commons.helpers.ensureBackgroundThread
@@ -13,54 +14,91 @@ import org.fossify.messages.extensions.getThreadId
 import org.fossify.messages.helpers.refreshMessages
 import org.fossify.messages.messaging.MessagingUtils
 import org.fossify.messages.receivers.SmsReceiver
+import java.security.MessageDigest
 
 /**
- * The RingsMe hook: texts to Phone 1's number, relayed by the RingsMe app on this phone, come in
- * here as if the network had delivered them; texts typed here go out through RingsMe, which has
- * Phone 1 send them from its number.
+ * The RingsMe hook: Phone 1 (another phone, relayed by the RingsMe app on this one) shows as a
+ * second line, like a second SIM. Texts to Phone 1's number come in on that line; texts typed on
+ * it go out through RingsMe, which has Phone 1 send them from its number.
  *
- * RingsMe and this app talk only through these broadcasts, guarded by a signature permission:
- * only apps signed with the same key can send or receive them.
+ * RingsMe and this app share no code and are signed with different keys. They talk through each
+ * other's content provider (call()), which tells each side who is calling; each checks the other
+ * app's signing-key fingerprint, built in here, before handing anything over or accepting it.
  */
 object RingsMe {
-    const val PERMISSION = "com.ringsme.permission.TEXTS"
     private val PACKAGES = listOf("com.ringsme.pro", "com.ringsme.app")
+    /** RingsMe's signing key (SHA-256 of its certificate). Public, not a secret. */
+    private val SIGNERS = setOf("a726141d91a4769cea5720d1c4d64b1988f35cb2d97ad6a0bde6a3d0b8d49a62")
 
-    const val ACTION_TEXT_RECEIVED = "com.ringsme.messages.TEXT_RECEIVED"
-    const val ACTION_SEND_TEXT = "com.ringsme.relay.SEND_TEXT"
-    const val ACTION_TEXT_SENT = "com.ringsme.messages.TEXT_SENT"
+    // Calls into this app (RingsMeProvider, "<package>.ringsme").
+    const val TEXT_RECEIVED = "text_received"   // from, body, at -> ok
+    const val TEXT_SENT = "text_sent"           // ref, ok, message
+    const val LINE = "line"                     // number
+    // Calls into RingsMe ("<package>.texts").
+    const val SEND_TEXT = "send_text"           // ref, to, body -> ok (accepted); the outcome comes back as TEXT_SENT
+    const val GET_LINE = "get_line"             // -> number
 
-    const val EXTRA_ID = "id"
     const val EXTRA_FROM = "from"
     const val EXTRA_TO = "to"
     const val EXTRA_BODY = "body"
     const val EXTRA_AT = "at"
     const val EXTRA_REF = "ref"
     const val EXTRA_OK = "ok"
-    const val ACTION_GET_LINE = "com.ringsme.relay.GET_LINE"
-    const val ACTION_LINE = "com.ringsme.messages.LINE"
     const val EXTRA_NUMBER = "number"
 
-    /** The installed RingsMe that may talk to us (same signing key), if any. */
-    fun installed(ctx: Context): String? = PACKAGES.firstOrNull {
-        ctx.packageManager.checkPermission(PERMISSION, it) == PackageManager.PERMISSION_GRANTED
-    }
-
     /**
-     * Phone 1's line: shown next to this phone's own SIMs, like a second SIM. Texts relayed by
-     * RingsMe are stored with this subscription id, so replies go back out the same way.
-     * Far above the ids Android gives real SIMs.
+     * Phone 1's line: shown next to this phone's own SIMs. Texts relayed by RingsMe are stored with
+     * this subscription id, so replies go back out the same way. Far above the ids of real SIMs.
      */
     const val SUB_ID = Int.MAX_VALUE - 7
     const val LINE_NAME = "Phone 1"
 
+    /** SHA-256 fingerprints of the certificates [pkg] is signed with (lowercase hex). */
+    private fun signers(ctx: Context, pkg: String): Set<String> = try {
+        val info = ctx.packageManager.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES).signingInfo
+        val certs = when {
+            info == null -> emptyArray()
+            info.hasMultipleSigners() -> info.apkContentsSigners
+            else -> info.signingCertificateHistory
+        }
+        certs.map { c ->
+            MessageDigest.getInstance("SHA-256").digest(c.toByteArray()).joinToString("") { "%02x".format(it) }
+        }.toSet()
+    } catch (_: Exception) {
+        emptySet()
+    }
+
+    /** [pkg] is the real RingsMe (signed with its key). */
+    fun genuine(ctx: Context, pkg: String?): Boolean =
+        pkg != null && pkg in PACKAGES && signers(ctx, pkg).any { it in SIGNERS }
+
+    /** The installed, genuine RingsMe, if any. */
+    fun installed(ctx: Context): String? = PACKAGES.firstOrNull { genuine(ctx, it) }
+
     /** RingsMe is here to offer Phone 1's line. */
     fun hasLine(ctx: Context) = installed(ctx) != null
+
+    /** Call into RingsMe (background thread). null: not there, not genuine, or it failed. */
+    private fun call(ctx: Context, method: String, extras: Bundle): Bundle? {
+        val pkg = installed(ctx) ?: return null
+        val authority = "$pkg.texts"
+        // The provider must belong to the genuine RingsMe, not another app claiming its name.
+        if (ctx.packageManager.resolveContentProvider(authority, 0)?.packageName != pkg) return null
+        return try {
+            ctx.contentResolver.call(Uri.parse("content://$authority"), method, null, extras)
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("ringsme", Context.MODE_PRIVATE)
 
     /** Phone 1's number, as RingsMe last told us ("" until it has). */
     fun number(ctx: Context): String = prefs(ctx).getString("phone1Number", "").orEmpty()
+
+    internal fun setNumber(ctx: Context, number: String) {
+        if (number.isNotEmpty()) prefs(ctx).edit().putString("phone1Number", number).apply()
+    }
 
     /** How Phone 1's line is shown, like a SIM: its name and number. Asks RingsMe for the number if we don't have it yet. */
     fun lineLabel(ctx: Context): String {
@@ -70,12 +108,10 @@ object RingsMe {
     }
 
     fun askNumber(ctx: Context) {
-        val pkg = installed(ctx) ?: return
-        ctx.sendBroadcast(Intent(ACTION_GET_LINE).setPackage(pkg), PERMISSION)
-    }
-
-    internal fun setNumber(ctx: Context, number: String) {
-        if (number.isNotEmpty()) prefs(ctx).edit().putString("phone1Number", number).apply()
+        val app = ctx.applicationContext
+        ensureBackgroundThread {
+            call(app, GET_LINE, Bundle())?.getString(EXTRA_NUMBER)?.let { setNumber(app, it) }
+        }
     }
 
     /**
@@ -89,64 +125,70 @@ object RingsMe {
         return tm?.simState != TelephonyManager.SIM_STATE_READY
     }
 
-    /** Hand RingsMe a text to send; the answer comes back to [RingsMeSentReceiver]. */
+    /** Hand RingsMe a text to send; the outcome comes back as [TEXT_SENT]. */
     fun send(ctx: Context, to: String, body: String, messageUri: Uri) {
-        val pkg = installed(ctx) ?: return
-        ctx.sendBroadcast(Intent(ACTION_SEND_TEXT).setPackage(pkg)
-            .putExtra(EXTRA_REF, messageUri.toString()).putExtra(EXTRA_TO, to).putExtra(EXTRA_BODY, body), PERMISSION)
-    }
-}
-
-/** A text from Phone 1, relayed by RingsMe. Answers RESULT_OK once it's in the conversations. */
-class RingsMeTextReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) {
-        val from = intent.getStringExtra(RingsMe.EXTRA_FROM).orEmpty()
-        val body = intent.getStringExtra(RingsMe.EXTRA_BODY).orEmpty()
-        val at = intent.getLongExtra(RingsMe.EXTRA_AT, System.currentTimeMillis())
-        if (from.isBlank()) return
-        val app = context.applicationContext
-        if (Telephony.Sms.getDefaultSmsPackage(app) != app.packageName) {
-            resultCode = Activity.RESULT_CANCELED  // not the texting app: RingsMe keeps the text for later
-            return
-        }
-        val pending = goAsync()
+        val app = ctx.applicationContext
         ensureBackgroundThread {
-            var ok = false
-            try {
-                SmsReceiver.receive(app, address = from, subject = "", body = body, date = at,
-                    threadId = app.getThreadId(from), subscriptionId = RingsMe.SUB_ID, status = Telephony.Sms.STATUS_NONE)
-                ok = true
-            } catch (_: Exception) {
-            } finally {
-                pending.resultCode = if (ok) Activity.RESULT_OK else Activity.RESULT_CANCELED
-                pending.finish()
-            }
+            val accepted = call(app, SEND_TEXT, Bundle().apply {
+                putString(EXTRA_REF, messageUri.toString())
+                putString(EXTRA_TO, to)
+                putString(EXTRA_BODY, body)
+            })?.getBoolean(EXTRA_OK) == true
+            if (!accepted) markSent(app, messageUri, false)
         }
+    }
+
+    internal fun markSent(ctx: Context, messageUri: Uri, ok: Boolean) {
+        MessagingUtils(ctx).updateSmsMessageSendingStatus(
+            messageUri,
+            if (ok) Telephony.Sms.Outbox.MESSAGE_TYPE_SENT else Telephony.Sms.Outbox.MESSAGE_TYPE_FAILED
+        )
+        refreshMessages()
     }
 }
 
-/** RingsMe's answer for a text we handed it: mark it sent or failed. */
-class RingsMeSentReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) {
-        val uri = intent.getStringExtra(RingsMe.EXTRA_REF)?.let(Uri::parse) ?: return
-        val ok = intent.getBooleanExtra(RingsMe.EXTRA_OK, false)
-        val app = context.applicationContext
-        val pending = goAsync()
-        ensureBackgroundThread {
-            try {
-                MessagingUtils(app).updateSmsMessageSendingStatus(uri,
-                    if (ok) Telephony.Sms.Outbox.MESSAGE_TYPE_SENT else Telephony.Sms.Outbox.MESSAGE_TYPE_FAILED)
-                refreshMessages()
-            } finally {
-                pending.finish()
+/** RingsMe calls in here: a text from Phone 1, how a text we handed it went, Phone 1's number. */
+class RingsMeProvider : ContentProvider() {
+    override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
+        val ctx = context?.applicationContext ?: return null
+        if (!RingsMe.genuine(ctx, callingPackage)) return null
+        return when (method) {
+            RingsMe.TEXT_RECEIVED -> Bundle().apply { putBoolean(RingsMe.EXTRA_OK, received(ctx, extras)) }
+            RingsMe.TEXT_SENT -> {
+                extras?.getString(RingsMe.EXTRA_REF)?.let { ref ->
+                    RingsMe.markSent(ctx, Uri.parse(ref), extras.getBoolean(RingsMe.EXTRA_OK))
+                }
+                Bundle()
             }
+            RingsMe.LINE -> {
+                RingsMe.setNumber(ctx, extras?.getString(RingsMe.EXTRA_NUMBER).orEmpty())
+                Bundle()
+            }
+            else -> null
         }
     }
-}
 
-/** RingsMe telling us Phone 1's number, shown with its line. */
-class RingsMeLineReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) {
-        RingsMe.setNumber(context.applicationContext, intent.getStringExtra(RingsMe.EXTRA_NUMBER).orEmpty())
+    /** Store a text from Phone 1 on its line, with the usual notification. Only as the default texting app. */
+    private fun received(ctx: Context, extras: Bundle?): Boolean {
+        val from = extras?.getString(RingsMe.EXTRA_FROM).orEmpty()
+        if (from.isBlank()) return false
+        if (Telephony.Sms.getDefaultSmsPackage(ctx) != ctx.packageName) return false // RingsMe keeps it for later
+        return try {
+            SmsReceiver.receive(
+                ctx, address = from, subject = "", body = extras?.getString(RingsMe.EXTRA_BODY).orEmpty(),
+                date = extras?.getLong(RingsMe.EXTRA_AT) ?: System.currentTimeMillis(),
+                threadId = ctx.getThreadId(from), subscriptionId = RingsMe.SUB_ID, status = Telephony.Sms.STATUS_NONE
+            )
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
+
+    override fun onCreate() = true
+    override fun query(uri: Uri, p: Array<out String>?, s: String?, a: Array<out String>?, o: String?): Cursor? = null
+    override fun getType(uri: Uri): String? = null
+    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+    override fun delete(uri: Uri, s: String?, a: Array<out String>?) = 0
+    override fun update(uri: Uri, values: ContentValues?, s: String?, a: Array<out String>?) = 0
 }

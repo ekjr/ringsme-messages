@@ -29,12 +29,7 @@
 
     <uses-feature android:name="android.hardware.telephony" />
 
-    <!-- RingsMe hook: texts to and from the RingsMe app, only between apps signed with the same key. -->
-    <permission
-        android:name="com.ringsme.permission.TEXTS"
-        android:label="RingsMe texts"
-        android:protectionLevel="signature" />
-    <uses-permission android:name="com.ringsme.permission.TEXTS" />
+    <!-- RingsMe hook: talks to the RingsMe app (checked by its signing key, see ringsme/RingsMe.kt). -->
     <queries>
         <package android:name="com.ringsme.pro" />
         <package android:name="com.ringsme.app" />
@@ -528,33 +523,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
-        <!-- RingsMe hook: texts from Phone 1, and RingsMe's answer for texts sent through it. -->
-        <receiver
-            android:name=".ringsme.RingsMeTextReceiver"
-            android:exported="true"
-            android:permission="com.ringsme.permission.TEXTS">
-            <intent-filter>
-                <action android:name="com.ringsme.messages.TEXT_RECEIVED" />
-            </intent-filter>
-        </receiver>
-
-        <receiver
-            android:name=".ringsme.RingsMeLineReceiver"
-            android:exported="true"
-            android:permission="com.ringsme.permission.TEXTS">
-            <intent-filter>
-                <action android:name="com.ringsme.messages.LINE" />
-            </intent-filter>
-        </receiver>
-
-        <receiver
-            android:name=".ringsme.RingsMeSentReceiver"
-            android:exported="true"
-            android:permission="com.ringsme.permission.TEXTS">
-            <intent-filter>
-                <action android:name="com.ringsme.messages.TEXT_SENT" />
-            </intent-filter>
-        </receiver>
+        <!-- RingsMe hook: RingsMe calls in here (texts from Phone 1, send results, Phone 1's number);
+             RingsMeProvider checks it's the real RingsMe. -->
+        <provider
+            android:name=".ringsme.RingsMeProvider"
+            android:authorities="${applicationId}.ringsme"
+            android:exported="true" />
 
     </application>
 </manifest>

@@ -109,7 +109,7 @@ class MessagingUtils(val context: Context) {
                 messageId = messageId
             )
             if (RingsMe.sendsVia(context, subId)) {
-                // No SIM here: RingsMe has Phone 1 send it; RingsMeSentReceiver marks it sent or failed.
+                // Phone 1's line (or no SIM here): RingsMe has Phone 1 send it, and tells us whether it went.
                 RingsMe.send(context, address, text, messageUri)
                 continue
             }

@@ -3,12 +3,13 @@
 A texting app for RingsMe's Phone 2, **based on [Fossify Messages](https://github.com/FossifyOrg/Messages)**
 and, like it, licensed under the GNU General Public License v3 (see `LICENSE`).
 
-What it adds: when the phone has no SIM to text with, texts to Phone 1's number arrive here through
-the RingsMe app, and texts typed here are sent by Phone 1 from its number. The two apps talk only
-through Android broadcasts guarded by a signature permission (`com.ringsme.permission.TEXTS`), so the
-hook works only between apps signed with the same key. Everything else is Fossify Messages as is;
-the changes are in `app/src/main/kotlin/org/fossify/messages/ringsme/` and marked "RingsMe" where
-they touch Fossify's code.
+What it adds: Phone 1 (another phone, relayed by the RingsMe app on this one) shows as a second
+line, next to this phone's own SIMs, with Phone 1's number. Texts to Phone 1's number come in on
+that line, and texts typed on it are sent by Phone 1 from its number. The two apps share no code
+and are signed with different keys: they talk through each other's content provider, and each
+checks the other's signing-key fingerprint before handing anything over or accepting it.
+Everything else is Fossify Messages as is; the changes are in
+`app/src/main/kotlin/org/fossify/messages/ringsme/` and marked "RingsMe" where they touch Fossify's code.
 
 RingsMe Messages is not made or endorsed by Fossify.
 
