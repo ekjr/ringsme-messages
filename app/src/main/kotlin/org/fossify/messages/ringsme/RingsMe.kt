@@ -211,3 +211,31 @@ fun showRingsMeAbout(activity: android.app.Activity, version: String) {
     dialog.findViewById<android.widget.TextView>(android.R.id.message)?.movementMethod =
         android.text.method.LinkMovementMethod.getInstance()
 }
+
+/**
+ * Fossify's colour screen (in its shared library) has an "All Fossify apps" section: a switch to apply
+ * the theme to every Fossify app and a prompt to buy Fossify Thank You. Neither belongs in RingsMe
+ * Messages, so keep that section hidden whenever the screen lays itself out.
+ */
+fun hideFossifyExtras(app: android.app.Application) {
+    val ids = intArrayOf(
+        org.fossify.commons.R.id.apply_to_all_divider,
+        org.fossify.commons.R.id.settings_all_fossify_apps_label,
+        org.fossify.commons.R.id.apply_to_all_holder,
+    )
+    app.registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
+        override fun onActivityCreated(activity: android.app.Activity, b: android.os.Bundle?) {
+            if (activity !is org.fossify.commons.activities.CustomizationActivity) return
+            val root = activity.window.decorView
+            root.viewTreeObserver.addOnGlobalLayoutListener {
+                for (id in ids) root.findViewById<android.view.View>(id)?.visibility = android.view.View.GONE
+            }
+        }
+        override fun onActivityStarted(a: android.app.Activity) {}
+        override fun onActivityResumed(a: android.app.Activity) {}
+        override fun onActivityPaused(a: android.app.Activity) {}
+        override fun onActivityStopped(a: android.app.Activity) {}
+        override fun onActivitySaveInstanceState(a: android.app.Activity, b: android.os.Bundle) {}
+        override fun onActivityDestroyed(a: android.app.Activity) {}
+    })
+}
