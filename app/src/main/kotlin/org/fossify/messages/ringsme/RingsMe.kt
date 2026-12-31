@@ -126,11 +126,13 @@ object RingsMe {
         if (number.isNotEmpty()) prefs(ctx).edit().putString("phone1Number", number).apply()
     }
 
-    /** How Phone 1's line is shown, like a SIM: its name and number. Asks RingsMe for the number if we don't have it yet. */
+    /** How Phone 1's line is shown, like a SIM: "RingsMe" and Phone 1's number. Asks RingsMe for the number if we don't have it yet. */
     fun lineLabel(ctx: Context): String {
         val n = number(ctx)
         if (n.isEmpty()) askNumber(ctx)
-        return if (n.isEmpty()) LINE_NAME else "$LINE_NAME ($n)"
+        if (n.isEmpty()) return LINE_NAME
+        val shown = android.telephony.PhoneNumberUtils.formatNumber(n, java.util.Locale.getDefault().country) ?: n
+        return "$LINE_NAME ($shown)"
     }
 
     fun askNumber(ctx: Context) {
