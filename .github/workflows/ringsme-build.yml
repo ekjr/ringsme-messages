@@ -1,0 +1,25 @@
+name: RingsMe Messages build
+
+# Builds the test version (debug) on every push to the ringsme branch, and on request.
+# The APK is attached to the run as "ringsme-messages-debug".
+on:
+    push:
+        branches: [ringsme]
+    workflow_dispatch:
+
+jobs:
+    build:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setup-java@v4
+              with:
+                  distribution: temurin
+                  java-version: "17"
+            - uses: gradle/actions/setup-gradle@v4
+            - name: Build the test version
+              run: ./gradlew assembleFossDebug
+            - uses: actions/upload-artifact@v4
+              with:
+                  name: ringsme-messages-debug
+                  path: app/build/outputs/apk/foss/debug/*.apk
