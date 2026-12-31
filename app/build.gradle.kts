@@ -35,7 +35,9 @@ android {
         applicationId = "com.ringsme.messages"
         minSdk = project.libs.versions.app.build.minimumSDK.get().toInt()
         targetSdk = project.libs.versions.app.build.targetSDK.get().toInt()
-        versionName = project.property("VERSION_NAME").toString()
+        val beta = project.property("RINGSME_BETA").toString().toBoolean()
+        versionName = project.property("VERSION_NAME").toString() + if (beta) "-beta" else ""
+        buildConfigField("boolean", "RINGSME_BETA", beta.toString())
         versionCode = project.property("VERSION_CODE").toString().toInt()
         ksp {
             arg("room.schemaLocation", "$projectDir/schemas")

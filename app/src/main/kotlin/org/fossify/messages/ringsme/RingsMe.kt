@@ -352,7 +352,7 @@ class RingsMeProvider : ContentProvider() {
 /** RingsMe Messages' About: what it is, where it comes from, where its source is. */
 fun showRingsMeAbout(activity: android.app.Activity, version: String) {
     val text = android.text.SpannableString(
-        "RingsMe Messages $version\n\n" +
+        "RingsMe Messages ${if (org.fossify.messages.BuildConfig.RINGSME_BETA) "Beta " else ""}$version\n\n" +
             "Shows RingsMe's Phone 1 as a second line, with its number, next to this phone's own SIMs.\n\n" +
             "Based on Fossify Messages (github.com/FossifyOrg/Messages), licensed under the GNU General " +
             "Public License v3. RingsMe Messages is not made or endorsed by Fossify.\n\n" +
