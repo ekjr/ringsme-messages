@@ -167,6 +167,9 @@ class MessagingUtils(val context: Context) {
         settings: Settings,
         messageId: Long? = null
     ) {
+        if (org.fossify.messages.ringsme.RingsMe.sendsVia(context, settings.subscriptionId)) {
+            return org.fossify.messages.ringsme.RingsMe.sendMms(context, text, addresses, attachment, settings, messageId)
+        }
         val transaction = Transaction(context, settings)
         val message = Message(text, addresses.toTypedArray())
 

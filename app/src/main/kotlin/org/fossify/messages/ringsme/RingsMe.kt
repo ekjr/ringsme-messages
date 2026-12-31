@@ -15,6 +15,25 @@ import org.fossify.messages.helpers.refreshMessages
 import org.fossify.messages.messaging.MessagingUtils
 import org.fossify.messages.receivers.SmsReceiver
 import java.security.MessageDigest
+import android.app.Activity
+import android.app.PendingIntent
+import android.content.Intent
+import android.os.ParcelFileDescriptor
+import android.telephony.SmsManager
+import com.android.mms.service_alt.DownloadRequest
+import com.android.mms.service_alt.MmsConfig
+import com.google.android.mms.MMSPart
+import com.google.android.mms.pdu_alt.PduParser
+import com.google.android.mms.pdu_alt.RetrieveConf
+import com.klinker.android.send_message.Settings
+import com.klinker.android.send_message.Transaction
+import org.fossify.commons.extensions.showErrorToast
+import org.fossify.messages.extensions.isPlainTextMimeType
+import org.fossify.messages.models.Attachment
+import org.fossify.messages.receivers.MmsReceiver
+import org.fossify.messages.receivers.MmsSentReceiver
+import java.io.File
+import java.util.UUID
 
 /**
  * The RingsMe hook: Phone 1 (another phone, relayed by the RingsMe app on this one) shows as a
@@ -37,6 +56,13 @@ object RingsMe {
     // Calls into RingsMe ("<package>.texts").
     const val SEND_TEXT = "send_text"           // ref, to, body -> ok (accepted); the outcome comes back as TEXT_SENT
     const val GET_LINE = "get_line"             // -> number
+    // Picture messages. MMS_RECEIVED (into this app): ref; we read content://<RingsMe>.texts/mms/<ref>.
+    // SEND_MMS (into RingsMe): ref, name; RingsMe reads content://<this app>.ringsme/mms/<name>, and the
+    // outcome comes back as MMS_SENT: ref, ok, message.
+    const val MMS_RECEIVED = "mms_received"
+    const val SEND_MMS = "send_mms"
+    const val MMS_SENT = "mms_sent"
+    const val EXTRA_NAME = "name"
 
     const val EXTRA_FROM = "from"
     const val EXTRA_TO = "to"
@@ -138,6 +164,76 @@ object RingsMe {
         }
     }
 
+    // ---------------------------------------------------------------- picture messages
+
+    internal fun mmsDir(ctx: Context) = File(ctx.cacheDir, "ringsme-mms").apply { mkdirs() }
+    internal fun safeName(name: String) = name.matches(Regex("[0-9a-f-]{36}"))
+
+    /**
+     * Send a picture or group message on Phone 1's line: built and saved (as "sending") the way the
+     * MMS library does it for a SIM, then handed to RingsMe; the outcome comes back as [MMS_SENT].
+     */
+    fun sendMms(ctx: Context, text: String, addresses: List<String>, attachment: Attachment?, settings: Settings, messageId: Long?) {
+        val app = ctx.applicationContext
+        ensureBackgroundThread {
+            val name = UUID.randomUUID().toString()
+            try {
+                Transaction(app, settings) // sets the library up for this line (its subscription id)
+                val parts = ArrayList<MMSPart>()
+                attachment?.let { a ->
+                    app.contentResolver.openInputStream(a.getUri())?.use { s ->
+                        parts += MMSPart().apply {
+                            this.name = a.filename; fileName = a.filename
+                            mimeType = if (a.mimetype.isPlainTextMimeType()) "application/txt" else a.mimetype
+                            data = s.readBytes()
+                        }
+                    }
+                }
+                if (text.isNotEmpty()) parts += MMSPart().apply { this.name = "text"; mimeType = "text/plain"; data = text.toByteArray() }
+                val info = Transaction.getBytes(app, true, "", addresses.toTypedArray(), parts.toTypedArray(), null)
+                val location = info.location ?: throw IllegalStateException("not saved")
+                File(mmsDir(app), "$name.pdu").writeBytes(info.bytes)
+                prefs(app).edit().putString("mms:$name", "$location|${messageId ?: -1L}").apply()
+                refreshMessages()
+                val accepted = call(app, SEND_MMS, Bundle().apply {
+                    putString(EXTRA_REF, name); putString(EXTRA_NAME, name)
+                })?.getBoolean(EXTRA_OK) == true
+                if (!accepted) mmsSent(app, name, false)
+            } catch (e: Exception) {
+                mmsSent(app, name, false)
+                app.showErrorToast(e)
+            }
+        }
+    }
+
+    /** RingsMe's answer for a picture message: marked sent or failed, as for one sent on a SIM. */
+    internal fun mmsSent(ctx: Context, name: String, ok: Boolean) {
+        if (!safeName(name)) return
+        File(mmsDir(ctx), "$name.pdu").delete()
+        val saved = prefs(ctx).getString("mms:$name", null) ?: return
+        prefs(ctx).edit().remove("mms:$name").apply()
+        val location = saved.substringBefore('|')
+        val messageId = saved.substringAfter('|').toLongOrNull() ?: -1L
+        val intent = Intent(ctx, MmsSentReceiver::class.java)
+            .putExtra("content_uri", location)
+            .putExtra(MmsSentReceiver.EXTRA_ORIGINAL_RESENT_MESSAGE_ID, messageId)
+        PendingIntent.getBroadcast(ctx, name.hashCode(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_ONE_SHOT)
+            .send(if (ok) Activity.RESULT_OK else SmsManager.MMS_ERROR_UNSPECIFIED)
+    }
+
+    /** A picture message from Phone 1 that RingsMe holds for us. */
+    internal fun readMms(ctx: Context, ref: String): ByteArray? {
+        val pkg = installed(ctx) ?: return null
+        val authority = "$pkg.texts"
+        if (ctx.packageManager.resolveContentProvider(authority, 0)?.packageName != pkg) return null
+        if (!safeName(ref)) return null
+        return try {
+            ctx.contentResolver.openInputStream(Uri.parse("content://$authority/mms/$ref"))?.use { it.readBytes() }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     internal fun markSent(ctx: Context, messageUri: Uri, ok: Boolean) {
         MessagingUtils(ctx).updateSmsMessageSendingStatus(
             messageUri,
@@ -158,6 +254,11 @@ class RingsMeProvider : ContentProvider() {
                 extras?.getString(RingsMe.EXTRA_REF)?.let { ref ->
                     RingsMe.markSent(ctx, Uri.parse(ref), extras.getBoolean(RingsMe.EXTRA_OK))
                 }
+                Bundle()
+            }
+            RingsMe.MMS_RECEIVED -> Bundle().apply { putBoolean(RingsMe.EXTRA_OK, mmsReceived(ctx, extras)) }
+            RingsMe.MMS_SENT -> {
+                extras?.getString(RingsMe.EXTRA_REF)?.let { RingsMe.mmsSent(ctx, it, extras.getBoolean(RingsMe.EXTRA_OK)) }
                 Bundle()
             }
             RingsMe.LINE -> {
@@ -183,6 +284,34 @@ class RingsMeProvider : ContentProvider() {
         } catch (_: Exception) {
             false
         }
+    }
+
+    /** Store a picture or group message from Phone 1 on its line, as if downloaded on a SIM. */
+    private fun mmsReceived(ctx: Context, extras: Bundle?): Boolean {
+        val ref = extras?.getString(RingsMe.EXTRA_REF) ?: return false
+        if (Telephony.Sms.getDefaultSmsPackage(ctx) != ctx.packageName) return false // RingsMe keeps it for later
+        val pdu = RingsMe.readMms(ctx, ref) ?: return false
+        return try {
+            val config = MmsConfig.Overridden(MmsConfig(ctx), null)
+            val parsed = PduParser(pdu, config.supportMmsContentDisposition).parse() as? RetrieveConf ?: return false
+            val receiver = MmsReceiver()
+            if (receiver.isAddressBlocked(ctx, parsed.from?.string.orEmpty())) return true // dropped, like on a SIM
+            val uri = DownloadRequest.persist(ctx, pdu, config, "ringsme:$ref", null, RingsMe.SUB_ID, null) ?: return false
+            receiver.onMessageReceived(ctx, uri)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** RingsMe reads a picture message we're sending here ("mms/<name>"). */
+    override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor? {
+        val ctx = context ?: return null
+        if (!RingsMe.genuine(ctx, callingPackage)) return null
+        val seg = uri.pathSegments
+        if (seg.size != 2 || seg[0] != "mms" || !RingsMe.safeName(seg[1])) return null
+        val f = File(RingsMe.mmsDir(ctx), "${seg[1]}.pdu").takeIf { it.exists() } ?: return null
+        return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
     }
 
     override fun onCreate() = true

@@ -49,12 +49,8 @@ fun Context.sendMessageCompat(
     }
 
     val messagingUtils = messagingUtils
-    // Through RingsMe (no SIM here) texts go as plain text: long ones too, pictures can't.
+    // Through RingsMe long texts stay texts (Phone 1 sends them in parts); pictures and groups go as MMS.
     val viaRingsMe = org.fossify.messages.ringsme.RingsMe.sendsVia(this, settings.subscriptionId)
-    if (viaRingsMe && attachments.isNotEmpty()) {
-        toast(msg = "Pictures can't be sent through RingsMe yet: send text only", length = LENGTH_LONG)
-        return
-    }
     val isMms = attachments.isNotEmpty() || (!viaRingsMe && isLongMmsMessage(text, settings))
             || addresses.size > 1 && settings.group
     if (isMms) {
