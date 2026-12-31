@@ -131,8 +131,8 @@ object RingsMe {
         val n = number(ctx)
         if (n.isEmpty()) askNumber(ctx)
         if (n.isEmpty()) return LINE_NAME
-        val shown = android.telephony.PhoneNumberUtils.formatNumber(n, java.util.Locale.getDefault().country) ?: n
-        return "$LINE_NAME ($shown)"
+        // Written like the phone's own SIMs in the list above it: name, then the number as is.
+        return "$LINE_NAME ($n)"
     }
 
     fun askNumber(ctx: Context) {
