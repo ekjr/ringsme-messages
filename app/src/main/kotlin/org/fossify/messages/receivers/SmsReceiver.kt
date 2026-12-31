@@ -45,20 +45,11 @@ class SmsReceiver : BroadcastReceiver() {
                 val status = parts.last().status
                 val body = buildString { parts.forEach { append(it.messageBody.orEmpty()) } }
 
-                if (isMessageFilteredOut(appContext, body)) return@ensureBackgroundThread
-                if (appContext.isNumberBlocked(address)) return@ensureBackgroundThread
-                if (appContext.baseConfig.blockUnknownNumbers) {
-                    val privateCursor =
-                        appContext.getMyContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true)
-                    val result = SimpleContactsHelper(appContext).existsSync(address, privateCursor)
-                    if (result == ContactLookupResult.NotFound) return@ensureBackgroundThread
-                }
-
                 val date = System.currentTimeMillis()
                 val threadId = appContext.getThreadId(address)
                 val subscriptionId = intent.getIntExtra("subscription", -1)
 
-                handleMessageSync(
+                receive(
                     context = appContext,
                     address = address,
                     subject = subject,
@@ -74,83 +65,110 @@ class SmsReceiver : BroadcastReceiver() {
         }
     }
 
-    private fun handleMessageSync(
-        context: Context,
-        address: String,
-        subject: String,
-        body: String,
-        date: Long,
-        read: Int = 0,
-        threadId: Long,
-        type: Int = Telephony.Sms.MESSAGE_TYPE_INBOX,
-        subscriptionId: Int,
-        status: Int
-    ) {
-        val photoUri = SimpleContactsHelper(context).getPhotoUriFromPhoneNumber(address)
-        val bitmap = context.getNotificationBitmap(photoUri)
-
-        val newMessageId = context.insertNewSMS(
-            address = address,
-            subject = subject,
-            body = body,
-            date = date,
-            read = read,
-            threadId = threadId,
-            type = type,
-            subscriptionId = subscriptionId
-        )
-
-        context.getConversations(threadId).firstOrNull()?.let { conv ->
-            runCatching { context.insertOrUpdateConversation(conv) }
+    companion object {
+        /** A received text (from the network, or relayed by RingsMe): filters, then store and notify. */
+        fun receive(
+            context: Context,
+            address: String,
+            subject: String,
+            body: String,
+            date: Long,
+            threadId: Long,
+            subscriptionId: Int,
+            status: Int
+        ) {
+            if (isMessageFilteredOut(context, body)) return
+            if (context.isNumberBlocked(address)) return
+            if (context.baseConfig.blockUnknownNumbers) {
+                val privateCursor =
+                    context.getMyContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true)
+                val result = SimpleContactsHelper(context).existsSync(address, privateCursor)
+                if (result == ContactLookupResult.NotFound) return
+            }
+            handleMessageSync(
+                context = context, address = address, subject = subject, body = body, date = date,
+                threadId = threadId, subscriptionId = subscriptionId, status = status
+            )
         }
 
-        val senderName = context.getMyContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true).use {
-            context.getNameFromAddress(address, it)
+        private fun handleMessageSync(
+            context: Context,
+            address: String,
+            subject: String,
+            body: String,
+            date: Long,
+            read: Int = 0,
+            threadId: Long,
+            type: Int = Telephony.Sms.MESSAGE_TYPE_INBOX,
+            subscriptionId: Int,
+            status: Int
+        ) {
+            val photoUri = SimpleContactsHelper(context).getPhotoUriFromPhoneNumber(address)
+            val bitmap = context.getNotificationBitmap(photoUri)
+
+            val newMessageId = context.insertNewSMS(
+                address = address,
+                subject = subject,
+                body = body,
+                date = date,
+                read = read,
+                threadId = threadId,
+                type = type,
+                subscriptionId = subscriptionId
+            )
+
+            context.getConversations(threadId).firstOrNull()?.let { conv ->
+                runCatching { context.insertOrUpdateConversation(conv) }
+            }
+
+            val senderName = context.getMyContactsCursor(favoritesOnly = false, withPhoneNumbersOnly = true).use {
+                context.getNameFromAddress(address, it)
+            }
+
+            val participant = SimpleContact(
+                rawId = 0,
+                contactId = 0,
+                name = senderName,
+                photoUri = photoUri,
+                phoneNumbers = arrayListOf(PhoneNumber(value = address, type = 0, label = "", normalizedNumber = address)),
+                birthdays = ArrayList(),
+                anniversaries = ArrayList()
+            )
+
+            val message = Message(
+                id = newMessageId,
+                body = body,
+                type = type,
+                status = status,
+                participants = arrayListOf(participant),
+                date = (date / 1000).toInt(),
+                read = false,
+                threadId = threadId,
+                isMMS = false,
+                attachment = null,
+                senderPhoneNumber = address,
+                senderName = senderName,
+                senderPhotoUri = photoUri,
+                subscriptionId = subscriptionId
+            )
+
+            context.messagesDB.insertOrUpdate(message)
+
+            if (context.shouldUnarchive()) {
+                context.updateConversationArchivedStatus(threadId, false)
+            }
+
+            refreshMessages()
+            refreshConversations()
+            context.showReceivedMessageNotification(
+                messageId = newMessageId,
+                isMms = false,
+                address = address,
+                senderName = senderName,
+                body = body,
+                threadId = threadId,
+                bitmap = bitmap
+            )
         }
-
-        val participant = SimpleContact(
-            rawId = 0,
-            contactId = 0,
-            name = senderName,
-            photoUri = photoUri,
-            phoneNumbers = arrayListOf(PhoneNumber(value = address, type = 0, label = "", normalizedNumber = address)),
-            birthdays = ArrayList(),
-            anniversaries = ArrayList()
-        )
-
-        val message = Message(
-            id = newMessageId,
-            body = body,
-            type = type,
-            status = status,
-            participants = arrayListOf(participant),
-            date = (date / 1000).toInt(),
-            read = false,
-            threadId = threadId,
-            isMMS = false,
-            attachment = null,
-            senderPhoneNumber = address,
-            senderName = senderName,
-            senderPhotoUri = photoUri,
-            subscriptionId = subscriptionId
-        )
-
-        context.messagesDB.insertOrUpdate(message)
-
-        if (context.shouldUnarchive()) {
-            context.updateConversationArchivedStatus(threadId, false)
-        }
-
-        refreshMessages()
-        refreshConversations()
-        context.showReceivedMessageNotification(
-            messageId = newMessageId,
-            isMms = false,
-            address = address,
-            senderName = senderName,
-            body = body,
-            threadId = threadId,
-            bitmap = bitmap
-        )
     }
 }

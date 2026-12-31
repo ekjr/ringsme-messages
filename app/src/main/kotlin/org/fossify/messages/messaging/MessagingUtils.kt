@@ -19,6 +19,7 @@ import org.fossify.messages.extensions.smsSender
 import org.fossify.messages.messaging.SmsException.Companion.ERROR_PERSISTING_MESSAGE
 import org.fossify.messages.models.Attachment
 import org.fossify.messages.receivers.MmsSentReceiver
+import org.fossify.messages.ringsme.RingsMe
 
 class MessagingUtils(val context: Context) {
 
@@ -107,6 +108,11 @@ class MessagingUtils(val context: Context) {
                 timestamp = System.currentTimeMillis(), threadId = threadId,
                 messageId = messageId
             )
+            if (RingsMe.sendsTexts(context)) {
+                // No SIM here: RingsMe has Phone 1 send it; RingsMeSentReceiver marks it sent or failed.
+                RingsMe.send(context, address, text, messageUri)
+                continue
+            }
             try {
                 context.smsSender.sendMessage(
                     subId = subId, destination = address, body = text, serviceCenter = null,

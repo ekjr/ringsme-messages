@@ -1,3 +1,19 @@
+# RingsMe Messages
+
+A texting app for RingsMe's Phone 2, **based on [Fossify Messages](https://github.com/FossifyOrg/Messages)**
+and, like it, licensed under the GNU General Public License v3 (see `LICENSE`).
+
+What it adds: when the phone has no SIM to text with, texts to Phone 1's number arrive here through
+the RingsMe app, and texts typed here are sent by Phone 1 from its number. The two apps talk only
+through Android broadcasts guarded by a signature permission (`com.ringsme.permission.TEXTS`), so the
+hook works only between apps signed with the same key. Everything else is Fossify Messages as is;
+the changes are in `app/src/main/kotlin/org/fossify/messages/ringsme/` and marked "RingsMe" where
+they touch Fossify's code.
+
+RingsMe Messages is not made or endorsed by Fossify.
+
+---
+
 # Fossify Messages
 <img alt="Logo" src="graphics/icon.webp" width="120" />
 
