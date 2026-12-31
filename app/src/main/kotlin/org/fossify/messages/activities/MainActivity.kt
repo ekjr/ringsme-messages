@@ -624,7 +624,7 @@ class MainActivity : SimpleActivity() {
 
     private fun launchAbout() {
         // RingsMe: our own About (Fossify's names Fossify as the maker, with its support email and links).
-        org.fossify.messages.ringsme.RingsMe.showAbout(this, BuildConfig.VERSION_NAME)
+        org.fossify.messages.ringsme.showRingsMeAbout(this, BuildConfig.VERSION_NAME)
     }
 
     @Subscribe(threadMode = ThreadMode.MAIN)

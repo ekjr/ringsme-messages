@@ -194,7 +194,7 @@ class RingsMeProvider : ContentProvider() {
 }
 
 /** RingsMe Messages' About: what it is, where it comes from, where its source is. */
-fun RingsMe.showAbout(activity: android.app.Activity, version: String) {
+fun showRingsMeAbout(activity: android.app.Activity, version: String) {
     val text = android.text.SpannableString(
         "RingsMe Messages $version\n\n" +
             "Shows RingsMe's Phone 1 as a second line, with its number, next to this phone's own SIMs.\n\n" +
