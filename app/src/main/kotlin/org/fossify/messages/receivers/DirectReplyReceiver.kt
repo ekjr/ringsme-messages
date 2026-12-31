@@ -36,6 +36,17 @@ class DirectReplyReceiver : BroadcastReceiver() {
                 }
             }
 
+            // RingsMe: a conversation on Phone 1's line (picked for it, or its last text came in on it) replies there.
+            val picked = context.config.getUseSIMIdAtNumber(address)
+            val pickedRealSim = availableSIMs?.any { it.subscriptionId == picked } == true
+            if (org.fossify.messages.ringsme.RingsMe.hasLine(context) && !pickedRealSim) {
+                val lastSub = context.getMessages(threadId = threadId, includeScheduledMessages = false, limit = 1)
+                    .lastOrNull()?.subscriptionId
+                if (picked == org.fossify.messages.ringsme.RingsMe.SUB_ID || lastSub == org.fossify.messages.ringsme.RingsMe.SUB_ID) {
+                    subscriptionId = org.fossify.messages.ringsme.RingsMe.SUB_ID
+                }
+            }
+
             ensureBackgroundThread {
                 var messageId = 0L
                 try {

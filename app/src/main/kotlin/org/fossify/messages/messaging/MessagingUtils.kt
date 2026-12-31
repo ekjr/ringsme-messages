@@ -108,7 +108,7 @@ class MessagingUtils(val context: Context) {
                 timestamp = System.currentTimeMillis(), threadId = threadId,
                 messageId = messageId
             )
-            if (RingsMe.sendsTexts(context)) {
+            if (RingsMe.sendsVia(context, subId)) {
                 // No SIM here: RingsMe has Phone 1 send it; RingsMeSentReceiver marks it sent or failed.
                 RingsMe.send(context, address, text, messageUri)
                 continue

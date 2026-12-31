@@ -539,6 +539,15 @@
         </receiver>
 
         <receiver
+            android:name=".ringsme.RingsMeLineReceiver"
+            android:exported="true"
+            android:permission="com.ringsme.permission.TEXTS">
+            <intent-filter>
+                <action android:name="com.ringsme.messages.LINE" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
             android:name=".ringsme.RingsMeSentReceiver"
             android:exported="true"
             android:permission="com.ringsme.permission.TEXTS">

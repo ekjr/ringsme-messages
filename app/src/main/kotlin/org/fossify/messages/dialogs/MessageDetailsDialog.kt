@@ -20,7 +20,7 @@ class MessageDetailsDialog(val activity: BaseSimpleActivity, val message: Messag
         val availableSIMs = activity.subscriptionManagerCompat().activeSubscriptionInfoList.orEmpty()
 
         addProperty(message.getSenderOrReceiverLabel(), message.getSenderOrReceiverPhoneNumbers())
-        if (availableSIMs.count() > 1) {
+        if (availableSIMs.count() + (if (org.fossify.messages.ringsme.RingsMe.hasLine(activity)) 1 else 0) > 1) {
             addProperty(R.string.message_details_sim, message.getSIM(availableSIMs))
         }
         addProperty(message.getSentOrReceivedAtLabel(), message.getSentOrReceivedAt())
@@ -59,6 +59,7 @@ class MessageDetailsDialog(val activity: BaseSimpleActivity, val message: Messag
     }
 
     private fun Message.getSIM(availableSIMs: List<SubscriptionInfo>): String {
+        if (subscriptionId == org.fossify.messages.ringsme.RingsMe.SUB_ID) return org.fossify.messages.ringsme.RingsMe.lineLabel(activity)
         return availableSIMs.firstOrNull { it.subscriptionId == subscriptionId }?.displayName?.toString()
             ?: activity.getString(org.fossify.commons.R.string.unknown)
     }

@@ -37,15 +37,54 @@ object RingsMe {
     const val EXTRA_AT = "at"
     const val EXTRA_REF = "ref"
     const val EXTRA_OK = "ok"
+    const val ACTION_GET_LINE = "com.ringsme.relay.GET_LINE"
+    const val ACTION_LINE = "com.ringsme.messages.LINE"
+    const val EXTRA_NUMBER = "number"
 
     /** The installed RingsMe that may talk to us (same signing key), if any. */
     fun installed(ctx: Context): String? = PACKAGES.firstOrNull {
         ctx.packageManager.checkPermission(PERMISSION, it) == PackageManager.PERMISSION_GRANTED
     }
 
-    /** Send through RingsMe: it's installed and this phone has no SIM ready to send with. */
-    fun sendsTexts(ctx: Context): Boolean {
-        if (installed(ctx) == null) return false
+    /**
+     * Phone 1's line: shown next to this phone's own SIMs, like a second SIM. Texts relayed by
+     * RingsMe are stored with this subscription id, so replies go back out the same way.
+     * Far above the ids Android gives real SIMs.
+     */
+    const val SUB_ID = Int.MAX_VALUE - 7
+    const val LINE_NAME = "Phone 1"
+
+    /** RingsMe is here to offer Phone 1's line. */
+    fun hasLine(ctx: Context) = installed(ctx) != null
+
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences("ringsme", Context.MODE_PRIVATE)
+
+    /** Phone 1's number, as RingsMe last told us ("" until it has). */
+    fun number(ctx: Context): String = prefs(ctx).getString("phone1Number", "").orEmpty()
+
+    /** How Phone 1's line is shown, like a SIM: its name and number. Asks RingsMe for the number if we don't have it yet. */
+    fun lineLabel(ctx: Context): String {
+        val n = number(ctx)
+        if (n.isEmpty()) askNumber(ctx)
+        return if (n.isEmpty()) LINE_NAME else "$LINE_NAME ($n)"
+    }
+
+    fun askNumber(ctx: Context) {
+        val pkg = installed(ctx) ?: return
+        ctx.sendBroadcast(Intent(ACTION_GET_LINE).setPackage(pkg), PERMISSION)
+    }
+
+    internal fun setNumber(ctx: Context, number: String) {
+        if (number.isNotEmpty()) prefs(ctx).edit().putString("phone1Number", number).apply()
+    }
+
+    /**
+     * Send through RingsMe (from Phone 1's number): Phone 1's line was picked, or this phone has
+     * no SIM ready to send with at all.
+     */
+    fun sendsVia(ctx: Context, subId: Int?): Boolean {
+        if (!hasLine(ctx)) return false
+        if (subId == SUB_ID) return true
         val tm = ctx.getSystemService(TelephonyManager::class.java)
         return tm?.simState != TelephonyManager.SIM_STATE_READY
     }
@@ -75,7 +114,7 @@ class RingsMeTextReceiver : BroadcastReceiver() {
             var ok = false
             try {
                 SmsReceiver.receive(app, address = from, subject = "", body = body, date = at,
-                    threadId = app.getThreadId(from), subscriptionId = -1, status = Telephony.Sms.STATUS_NONE)
+                    threadId = app.getThreadId(from), subscriptionId = RingsMe.SUB_ID, status = Telephony.Sms.STATUS_NONE)
                 ok = true
             } catch (_: Exception) {
             } finally {
@@ -102,5 +141,12 @@ class RingsMeSentReceiver : BroadcastReceiver() {
                 pending.finish()
             }
         }
+    }
+}
+
+/** RingsMe telling us Phone 1's number, shown with its line. */
+class RingsMeLineReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        RingsMe.setNumber(context.applicationContext, intent.getStringExtra(RingsMe.EXTRA_NUMBER).orEmpty())
     }
 }

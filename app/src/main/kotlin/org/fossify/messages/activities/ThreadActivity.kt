@@ -191,6 +191,7 @@ import org.fossify.messages.models.Events
 import org.fossify.messages.models.Message
 import org.fossify.messages.models.MessageAttachment
 import org.fossify.messages.models.SIMCard
+import org.fossify.messages.ringsme.RingsMe
 import org.fossify.messages.models.ThreadItem
 import org.fossify.messages.models.ThreadItem.ThreadDateTime
 import org.fossify.messages.models.ThreadItem.ThreadError
@@ -1074,16 +1075,20 @@ class ThreadActivity : SimpleActivity() {
 
     @SuppressLint("MissingPermission")
     private fun setupSIMSelector() {
-        val availableSIMs = subscriptionManagerCompat().activeSubscriptionInfoList ?: return
-        if (availableSIMs.size > 1) {
-            availableSIMs.forEachIndexed { index, subscriptionInfo ->
-                var label = subscriptionInfo.displayName?.toString() ?: ""
-                if (subscriptionInfo.number?.isNotEmpty() == true) {
-                    label += " (${subscriptionInfo.number})"
-                }
-                val simCard = SIMCard(index + 1, subscriptionInfo.subscriptionId, label)
-                availableSIMCards.add(simCard)
+        val availableSIMs = subscriptionManagerCompat().activeSubscriptionInfoList.orEmpty()
+        availableSIMs.forEachIndexed { index, subscriptionInfo ->
+            var label = subscriptionInfo.displayName?.toString() ?: ""
+            if (subscriptionInfo.number?.isNotEmpty() == true) {
+                label += " (${subscriptionInfo.number})"
             }
+            val simCard = SIMCard(index + 1, subscriptionInfo.subscriptionId, label)
+            availableSIMCards.add(simCard)
+        }
+        // RingsMe: Phone 1's line, after this phone's own SIMs.
+        if (RingsMe.hasLine(this)) {
+            availableSIMCards.add(SIMCard(availableSIMCards.size + 1, RingsMe.SUB_ID, RingsMe.lineLabel(this)))
+        }
+        if (availableSIMCards.size > 1) {
 
             val numbers = ArrayList<String>()
             participants.forEach { contact ->
@@ -1096,7 +1101,7 @@ class ThreadActivity : SimpleActivity() {
                 return
             }
 
-            currentSIMCardIndex = getProperSimIndex(availableSIMs, numbers)
+            currentSIMCardIndex = getProperSimIndex(availableSIMCards, numbers)
             binding.messageHolder.threadSelectSimIcon.applyColorFilter(getProperTextColor())
             binding.messageHolder.threadSelectSimIcon.beVisible()
             binding.messageHolder.threadSelectSimNumber.beVisible()
@@ -1130,7 +1135,7 @@ class ThreadActivity : SimpleActivity() {
 
     @SuppressLint("MissingPermission")
     private fun getProperSimIndex(
-        availableSIMs: MutableList<SubscriptionInfo>,
+        availableSIMs: List<SIMCard>,
         numbers: List<String>,
     ): Int {
         val userPreferredSimId = config.getUseSIMIdAtNumber(numbers.first())
@@ -1344,6 +1349,8 @@ class ThreadActivity : SimpleActivity() {
         subscriptionManagerCompat().activeSubscriptionInfoList?.forEachIndexed { index, subscriptionInfo ->
             subscriptionIdToSimId[subscriptionInfo.subscriptionId] = "${index + 1}"
         }
+        // RingsMe: Phone 1's line, numbered after this phone's own SIMs.
+        if (RingsMe.hasLine(this)) subscriptionIdToSimId[RingsMe.SUB_ID] = "${subscriptionIdToSimId.size}"
 
         var prevDateTime = 0
         var prevSIMId = -2
