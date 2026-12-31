@@ -192,3 +192,22 @@ class RingsMeProvider : ContentProvider() {
     override fun delete(uri: Uri, s: String?, a: Array<out String>?) = 0
     override fun update(uri: Uri, values: ContentValues?, s: String?, a: Array<out String>?) = 0
 }
+
+/** RingsMe Messages' About: what it is, where it comes from, where its source is. */
+fun RingsMe.showAbout(activity: android.app.Activity, version: String) {
+    val text = android.text.SpannableString(
+        "RingsMe Messages $version\n\n" +
+            "Shows RingsMe's Phone 1 as a second line, with its number, next to this phone's own SIMs.\n\n" +
+            "Based on Fossify Messages (github.com/FossifyOrg/Messages), licensed under the GNU General " +
+            "Public License v3. RingsMe Messages is not made or endorsed by Fossify.\n\n" +
+            "Source code: github.com/ekjr/ringsme-messages"
+    )
+    android.text.util.Linkify.addLinks(text, android.text.util.Linkify.WEB_URLS)
+    val dialog = android.app.AlertDialog.Builder(activity)
+        .setTitle("About")
+        .setMessage(text)
+        .setPositiveButton(android.R.string.ok, null)
+        .show()
+    dialog.findViewById<android.widget.TextView>(android.R.id.message)?.movementMethod =
+        android.text.method.LinkMovementMethod.getInstance()
+}
