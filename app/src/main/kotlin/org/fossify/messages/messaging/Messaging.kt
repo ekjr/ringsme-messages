@@ -49,6 +49,17 @@ fun Context.sendMessageCompat(
     }
 
     val messagingUtils = messagingUtils
+    // Emergency numbers never go through Phone 1 (they'd get the wrong phone's location):
+    // this phone's own SIM sends them, or nothing does.
+    if (org.fossify.messages.ringsme.RingsMe.sendsVia(this, settings.subscriptionId) &&
+        addresses.any { org.fossify.messages.ringsme.RingsMe.isEmergency(this, it) }) {
+        val sim = org.fossify.messages.ringsme.RingsMe.ownSim(this)
+        if (sim == null) {
+            toast(msg = "Text emergency services from this phone's own SIM, not through Phone 1", length = LENGTH_LONG)
+            return
+        }
+        settings.subscriptionId = sim
+    }
     // Through RingsMe long texts stay texts (Phone 1 sends them in parts); pictures and groups go as MMS.
     val viaRingsMe = org.fossify.messages.ringsme.RingsMe.sendsVia(this, settings.subscriptionId)
     val isMms = attachments.isNotEmpty() || (!viaRingsMe && isLongMmsMessage(text, settings))

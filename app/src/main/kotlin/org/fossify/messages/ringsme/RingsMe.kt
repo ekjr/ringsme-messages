@@ -151,6 +151,31 @@ object RingsMe {
         return tm?.simState != TelephonyManager.SIM_STATE_READY
     }
 
+    /** An emergency number (the SIM/network's own list, else the common short codes). */
+    fun isEmergency(ctx: Context, number: String): Boolean {
+        val n = number.filter { it.isDigit() || it == '+' }
+        if (n.isEmpty()) return false
+        return try {
+            ctx.getSystemService(TelephonyManager::class.java).isEmergencyNumber(n)
+        } catch (_: Exception) {
+            n in setOf("911", "112", "999", "000", "110", "119", "118", "08", "100", "101", "102", "108")
+        }
+    }
+
+    /** A real SIM in this phone that's ready to send, if any. */
+    @android.annotation.SuppressLint("MissingPermission")
+    fun ownSim(ctx: Context): Int? {
+        val tm = ctx.getSystemService(TelephonyManager::class.java) ?: return null
+        if (tm.simState != TelephonyManager.SIM_STATE_READY) return null
+        return try {
+            val sm = ctx.getSystemService(android.telephony.SubscriptionManager::class.java)
+            sm.activeSubscriptionInfoList?.firstOrNull()?.subscriptionId
+                ?: android.telephony.SubscriptionManager.getDefaultSmsSubscriptionId().takeIf { it >= 0 }
+        } catch (_: Exception) {
+            android.telephony.SubscriptionManager.getDefaultSmsSubscriptionId().takeIf { it >= 0 }
+        }
+    }
+
     /** Hand RingsMe a text to send; the outcome comes back as [TEXT_SENT]. */
     fun send(ctx: Context, to: String, body: String, messageUri: Uri) {
         val app = ctx.applicationContext
