@@ -4,6 +4,7 @@ name: RingsMe Messages build
 # RingsMe key (the hook only works between apps signed with the same key). The key comes from
 # the repository's secrets: RELEASE_KEYSTORE_B64 (the keystore file, base64), RELEASE_STORE_PASSWORD,
 # RELEASE_KEY_ALIAS, RELEASE_KEY_PASSWORD. The APK is attached to the run as "ringsme-messages".
+# Lint runs before the build; any new lint error fails the run (report attached as "lint-report").
 on:
     push:
         branches: [ringsme]
@@ -19,6 +20,16 @@ jobs:
                   distribution: temurin
                   java-version: "17"
             - uses: gradle/actions/setup-gradle@v4
+            # Lint first: a new error (one not in Fossify's app/lint-baseline.xml) stops the build,
+            # e.g. a call that needs a newer Android than the app's minimum.
+            - name: Lint
+              run: ./gradlew lintFossRelease
+            - name: Lint report
+              if: failure()
+              uses: actions/upload-artifact@v4
+              with:
+                  name: lint-report
+                  path: app/build/reports/lint-results-fossRelease.html
             - name: Get the signing key
               env:
                   KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
