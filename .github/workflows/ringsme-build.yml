@@ -26,7 +26,7 @@ jobs:
               run: ./gradlew lintFossRelease
             - name: Lint report
               if: failure()
-              uses: actions/upload-artifact@v4
+              uses: actions/upload-artifact@v7
               with:
                   name: lint-report
                   path: app/build/reports/lint-results-fossRelease.html
@@ -43,7 +43,7 @@ jobs:
                   SIGNING_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
                   SIGNING_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
               run: ./gradlew assembleFossRelease
-            - uses: actions/upload-artifact@v4
+            - uses: actions/upload-artifact@v7
               with:
                   name: ringsme-messages
                   path: app/build/outputs/apk/foss/release/*.apk
