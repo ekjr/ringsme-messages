@@ -528,7 +528,8 @@
         <provider
             android:name=".ringsme.RingsMeProvider"
             android:authorities="${applicationId}.ringsme"
-            android:exported="true" />
+            android:exported="true"
+            tools:ignore="ExportedContentProvider" />
 
     </application>
 </manifest>

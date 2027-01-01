@@ -77,15 +77,21 @@ object RingsMe {
      * this subscription id, so replies go back out the same way. Far above the ids of real SIMs.
      */
     const val SUB_ID = Int.MAX_VALUE - 7
-    const val LINE_NAME = "Phone 1"
+    const val LINE_NAME = "RingsMe"
 
     /** SHA-256 fingerprints of the certificates [pkg] is signed with (lowercase hex). */
+    @Suppress("DEPRECATION")
     private fun signers(ctx: Context, pkg: String): Set<String> = try {
-        val info = ctx.packageManager.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES).signingInfo
-        val certs = when {
-            info == null -> emptyArray()
-            info.hasMultipleSigners() -> info.apkContentsSigners
-            else -> info.signingCertificateHistory
+        val certs = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            val info = ctx.packageManager.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES).signingInfo
+            when {
+                info == null -> emptyArray()
+                info.hasMultipleSigners() -> info.apkContentsSigners
+                else -> info.signingCertificateHistory
+            }
+        } else {
+            // Android 8: the older way (before key rotation existed, so there's no history to check).
+            ctx.packageManager.getPackageInfo(pkg, PackageManager.GET_SIGNATURES).signatures ?: emptyArray()
         }
         certs.map { c ->
             MessageDigest.getInstance("SHA-256").digest(c.toByteArray()).joinToString("") { "%02x".format(it) }
@@ -158,7 +164,9 @@ object RingsMe {
         val n = number.filter { it.isDigit() || it == '+' }
         if (n.isEmpty()) return false
         return try {
-            ctx.getSystemService(TelephonyManager::class.java).isEmergencyNumber(n)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q)
+                ctx.getSystemService(TelephonyManager::class.java).isEmergencyNumber(n)
+            else @Suppress("DEPRECATION") android.telephony.PhoneNumberUtils.isEmergencyNumber(n)
         } catch (_: Exception) {
             n in setOf("911", "112", "999", "000", "110", "119", "118", "08", "100", "101", "102", "108")
         }
